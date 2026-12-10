@@ -25,9 +25,9 @@ jobs:
         run: |
           D=app/src/main/assets/fonts; mkdir -p $D
           V=https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/fonts/ttf
-          G=https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/arefruqaa
+          P=https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/ibmplexsansarabic
           curl -fL -o $D/Vazirmatn-Regular.ttf $V/Vazirmatn-Regular.ttf && curl -fL -o $D/Vazirmatn-Bold.ttf $V/Vazirmatn-Bold.ttf || rm -f $D/Vazirmatn*
-          curl -fL -o $D/ArefRuqaa-Regular.ttf $G/ArefRuqaa-Regular.ttf && curl -fL -o $D/ArefRuqaa-Bold.ttf $G/ArefRuqaa-Bold.ttf || rm -f $D/ArefRuqaa*
+          curl -fL -o $D/IBMPlexSansArabic-Regular.ttf $P/IBMPlexSansArabic-Regular.ttf && curl -fL -o $D/IBMPlexSansArabic-Bold.ttf $P/IBMPlexSansArabic-Bold.ttf || rm -f $D/IBMPlexSansArabic*
           ls -la $D
       - name: Build
         shell: bash
