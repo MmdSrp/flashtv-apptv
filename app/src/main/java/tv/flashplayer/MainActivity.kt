@@ -4,27 +4,23 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.res.AssetManager
+import android.graphics.BitmapFactory
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaMetadataRetriever
-import android.graphics.BitmapFactory
-import androidx.core.content.FileProvider
-import java.net.HttpURLConnection
-import java.net.URL
-import org.json.JSONObject
-import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.storage.StorageManager
 import android.provider.Settings
-import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -52,20 +48,30 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.FileProvider
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
 import kotlinx.coroutines.*
+import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.PI
-import kotlin.math.sin
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.sin
 
 // ---------- Theme: flat dark gray + white ----------
 val Bg = Color(0xFF191919); val Panel = Color(0xFF242424); val Bar = Color(0xFF2D2D2D)
@@ -85,6 +91,8 @@ object Pref {
         sfxState.value = b
         sp?.edit()?.putBoolean("sfx", b)?.apply()
     }
+    fun getPos(k: String): Long = sp?.getLong("p_" + k.hashCode(), 0L) ?: 0L
+    fun setPos(k: String, v: Long) { sp?.edit()?.putLong("p_" + k.hashCode(), v)?.apply() }
 }
 
 // ---------- Sound effects (generated, no files) ----------
@@ -92,10 +100,6 @@ object Sfx {
     private fun tone(f: Float, ms: Int, vol: Float): ShortArray {
         val n = 44100 * ms / 1000
         return ShortArray(n) { i -> (sin(2 * PI * f * i / 44100) * Short.MAX_VALUE * vol * (1 - i.toFloat() / n)).toInt().toShort() }
-    }
-    private fun sweep(f0: Float, f1: Float, ms: Int, vol: Float): ShortArray {
-        val n = 44100 * ms / 1000; var ph = 0.0
-        return ShortArray(n) { i -> ph += 2 * PI * (f0 + (f1 - f0) * i / n) / 44100; (sin(ph) * Short.MAX_VALUE * vol * sin(PI * i / n)).toInt().toShort() }
     }
     private fun chime(): ShortArray {
         val sr = 44100; val out = FloatArray(sr * 1200 / 1000)
@@ -202,10 +206,6 @@ fun walkSafe(root: File): Sequence<File> = root.walkTopDown().maxDepth(7).onEnte
     val n = it.name
     it == root || !(n.startsWith(".") || n == "Android" || n == "System Volume Information" || n == "LOST.DIR" || n == "Recovery" || n.startsWith("\$RECYCLE"))
 }
-fun scan(root: File, k: Kind): List<File> =
-    root.walkTopDown().maxDepth(8).onEnter { !it.name.startsWith(".") && it.name != "Android" }
-        .filter { it.isFile && !it.name.startsWith(".") && it.kind() == k }.take(4000)
-        .sortedBy { it.name.lowercase() }.toList()
 fun askAccess(a: Activity) {
     try {
         if (Build.VERSION.SDK_INT >= 30) {
@@ -227,8 +227,9 @@ class MainActivity : ComponentActivity() {
         loader = ImageLoader.Builder(applicationContext).components { add(VideoFrameDecoder.Factory()) }.crossfade(true).build()
         Pref.init(applicationContext)
         askAccess(this)
-        val body = fam(assets, "Vazirmatn-Regular.ttf" to FontWeight.Normal, "Vazirmatn-Bold.ttf" to FontWeight.Bold) ?: FontFamily.Default
-        HeadFont = fam(assets, "ArefRuqaa-Regular.ttf" to FontWeight.Normal, "ArefRuqaa-Bold.ttf" to FontWeight.Bold) ?: body
+        val body = fam(assets, "IBMPlexSansArabic-Regular.ttf" to FontWeight.Normal, "IBMPlexSansArabic-Bold.ttf" to FontWeight.Bold)
+            ?: fam(assets, "Vazirmatn-Regular.ttf" to FontWeight.Normal, "Vazirmatn-Bold.ttf" to FontWeight.Bold) ?: FontFamily.Default
+        HeadFont = body
         setContent {
             val t = Typography()
             MaterialTheme(colorScheme = darkColorScheme(primary = Color.White, background = Bg, surface = Panel),
@@ -377,6 +378,7 @@ fun Splash(onDone: () -> Unit) {
                     drawCircle(Color.White.copy(alpha = (1f - ring) * .25f), r * (0.45f + 0.55f * ring), style = Stroke(2f))
                     val r2 = (ring + .5f) % 1f
                     drawCircle(Color.White.copy(alpha = (1f - r2) * .15f), r * (0.45f + 0.55f * r2), style = Stroke(2f))
+                    for (k in 0..2) { val an = (ring * 2 * PI + k * 2 * PI / 3).toFloat(); drawCircle(Color.White.copy(alpha = .85f), 4f, Offset(center.x + cos(an) * r * .86f, center.y + sin(an) * r * .86f)) }
                 }
                 Box(Modifier.graphicsLayer { alpha = (prog.value * 4f).coerceAtMost(1f); scaleX = .8f + .2f * prog.value; scaleY = .8f + .2f * prog.value }
                     .size(100.dp).border(3.dp, Color.White, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
@@ -448,17 +450,17 @@ fun App() {
     }
     val v = viewer; val r = root
     Box(Modifier.fillMaxSize()) {
-    when {
-        v != null -> when (v.first[v.second].kind()) {
-            Kind.VIDEO -> VideoScreen(v.first, v.second)
-            Kind.AUDIO -> AudioScreen(v.first, v.second)
-            else -> PhotoScreen(v.first, v.second)
+        when {
+            v != null -> when (v.first[v.second].kind()) {
+                Kind.VIDEO -> VideoScreen(v.first, v.second)
+                Kind.AUDIO -> AudioScreen(v.first, v.second)
+                else -> PhotoScreen(v.first, v.second)
+            }
+            r == null -> Home(drv, upd, updMsg, { check(true) }, { upd?.let { install(it) } }) { root = it; dir = it.second; sec = Sec.ALL }
+            else -> Browser(r.first, r.second, sec, dir ?: r.second,
+                { sec = it; dir = r.second }, { dir = it }, { root = null }, { l, i -> viewer = l to i })
         }
-        r == null -> Home(drv, upd, updMsg, { check(true) }, { upd?.let { install(it) } }) { root = it; dir = it.second; sec = Sec.ALL }
-        else -> Browser(r.first, r.second, sec, dir ?: r.second,
-            { sec = it; dir = r.second }, { dir = it }, { root = null }, { l, i -> viewer = l to i })
-    }
-    if (splash) Splash { splash = false }
+        if (splash) Splash { splash = false }
     }
 }
 
@@ -625,22 +627,41 @@ fun Browser(name: String, root: File, sec: Sec, dir: File, onSec: (Sec) -> Unit,
 
 // ---------- Players ----------
 @Composable
-fun VideoScreen(list: List<File>, start: Int) {
-    val ctx = LocalContext.current
-    val p = remember { ExoPlayer.Builder(ctx).build().apply {
-        setMediaItems(list.map { MediaItem.fromUri(Uri.fromFile(it)) }); seekTo(start, 0); prepare(); playWhenReady = true } }
-    DisposableEffect(Unit) { onDispose { p.release() } }
-    AndroidView(factory = { c -> PlayerView(c).apply {
-        layoutDirection = View.LAYOUT_DIRECTION_LTR; player = p; useController = true; controllerShowTimeoutMs = 4000; keepScreenOn = true
-        isFocusable = true; post { requestFocus() } } }, modifier = Modifier.fillMaxSize().background(Color.Black))
+fun Ctl(icon: String, primary: Boolean = false, active: Boolean = true, req: FocusRequester? = null, onClick: () -> Unit) {
+    val sh = RoundedCornerShape(8.dp)
+    Box(Modifier.then(if (req != null) Modifier.focusRequester(req) else Modifier).size(if (primary) 68.dp else 52.dp).tv(Bar, sh, onClick = onClick)
+        .border(if (primary) 2.dp else 1.dp, if (primary) Color.White else Line, sh), contentAlignment = Alignment.Center) {
+        Ico(icon, if (primary) 34.dp else 26.dp, if (active) Color.White else Dim)
+    }
 }
 
 @Composable
-fun Ctl(icon: String, primary: Boolean = false, active: Boolean = true, onClick: () -> Unit) {
-    val sh = RoundedCornerShape(8.dp)
-    Box(Modifier.size(if (primary) 68.dp else 52.dp).tv(Bar, sh, onClick = onClick)
-        .border(if (primary) 2.dp else 1.dp, if (primary) Color.White else Line, sh), contentAlignment = Alignment.Center) {
-        Ico(icon, if (primary) 34.dp else 26.dp, if (active) Color.White else Dim)
+fun Chip(label: String, req: FocusRequester? = null, onClick: () -> Unit) {
+    val sh = RoundedCornerShape(6.dp)
+    Text(label, fontSize = 14.sp, maxLines = 1, modifier = Modifier.then(if (req != null) Modifier.focusRequester(req) else Modifier)
+        .tv(Bar, sh, onClick = onClick).border(1.dp, Line, sh).padding(horizontal = 14.dp, vertical = 10.dp))
+}
+
+@Composable
+fun SeekBar(pos: Long, dur: Long, step: Long, onSeek: (Long) -> Unit) {
+    var f by remember { mutableStateOf(false) }
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(mmss(pos), fontSize = 14.sp, modifier = Modifier.width(60.dp))
+            Box(Modifier.weight(1f).height(30.dp).onFocusChanged { f = it.isFocused }
+                .onKeyEvent {
+                    if (it.type != KeyEventType.KeyDown) false else when (it.key) {
+                        Key.DirectionLeft -> { onSeek((pos - step).coerceAtLeast(0L)); true }
+                        Key.DirectionRight -> { onSeek(pos + step); true }
+                        else -> false
+                    }
+                }.focusable(), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.fillMaxWidth().height(if (f) 9.dp else 5.dp).background(Line)) {
+                    Box(Modifier.fillMaxWidth(if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f).fillMaxHeight().background(Color.White))
+                }
+            }
+            Text(mmss(dur), fontSize = 14.sp, textAlign = TextAlign.End, modifier = Modifier.width(60.dp))
+        }
     }
 }
 
@@ -655,7 +676,121 @@ fun Eq(on: Boolean) {
     }
 }
 
-fun mmss(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); return "%d:%02d".format(s / 60, s % 60) }
+fun mmss(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60) else "%d:%02d".format(s / 60, s % 60) }
+
+@Composable
+fun VideoScreen(list: List<File>, start: Int) {
+    val ctx = LocalContext.current
+    var title by remember { mutableStateOf(list[start].nameWithoutExtension) }
+    var idx by remember { mutableIntStateOf(start) }
+    var playing by remember { mutableStateOf(true) }
+    var buffering by remember { mutableStateOf(false) }
+    var pos by remember { mutableLongStateOf(0L) }
+    var dur by remember { mutableLongStateOf(0L) }
+    var showUi by remember { mutableStateOf(true) }
+    var touch by remember { mutableIntStateOf(0) }
+    var speed by remember { mutableFloatStateOf(1f) }
+    var fit by remember { mutableIntStateOf(0) }
+    var subOn by remember { mutableStateOf(true) }
+    var toast by remember { mutableStateOf("") }
+    val root = remember { FocusRequester() }
+    val playF = remember { FocusRequester() }
+    val resume = remember { Pref.getPos(list[start].absolutePath) }
+    val fitNames = listOf("متناسب", "برش و پر کردن", "کشیده")
+    val p = remember {
+        ExoPlayer.Builder(ctx).build().apply {
+            setMediaItems(list.map { f ->
+                val b = MediaItem.Builder().setUri(Uri.fromFile(f))
+                val sub = listOf("srt", "vtt").map { e -> File(f.parentFile, f.nameWithoutExtension + "." + e) }.firstOrNull { it.exists() }
+                if (sub != null) b.setSubtitleConfigurations(listOf(MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(sub))
+                    .setMimeType(if (sub.extension == "vtt") MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP)
+                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()))
+                b.build()
+            })
+            seekTo(start, if (resume > 5000) resume - 2000 else 0L)
+            prepare(); playWhenReady = true
+            addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(b: Boolean) { playing = b }
+                override fun onPlaybackStateChanged(s: Int) { buffering = s == Player.STATE_BUFFERING }
+                override fun onMediaItemTransition(m: MediaItem?, r: Int) { idx = currentMediaItemIndex; title = list[currentMediaItemIndex].nameWithoutExtension }
+            })
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            try { val d = p.duration; val cp = p.currentPosition; Pref.setPos(list[p.currentMediaItemIndex].absolutePath, if (d > 0 && cp > d - 8000) 0L else cp) } catch (_: Exception) {}
+            p.release()
+        }
+    }
+    LaunchedEffect(Unit) { while (true) { pos = p.currentPosition; dur = p.duration.coerceAtLeast(0L); delay(300) } }
+    LaunchedEffect(showUi, touch, playing) { if (showUi && playing) { delay(4500); showUi = false } }
+    LaunchedEffect(showUi) { delay(120); try { if (showUi) playF.requestFocus() else root.requestFocus() } catch (_: Exception) {} }
+    LaunchedEffect(toast) { if (toast.isNotEmpty()) { delay(1100); toast = "" } }
+    LaunchedEffect(Unit) { if (resume > 5000) toast = "ادامه از ${mmss(resume)}" }
+    fun seekBy(ms: Long) {
+        p.seekTo((p.currentPosition + ms).coerceIn(0L, if (p.duration > 0) p.duration else Long.MAX_VALUE))
+        toast = (if (ms > 0) "+" else "−") + abs(ms / 1000) + " ثانیه"; touch++
+    }
+    fun nextAudio() {
+        val gs = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (gs.size < 2) { toast = "مسیر صوتی دیگری وجود ندارد"; return }
+        val nx = (gs.indexOfFirst { it.isSelected } + 1) % gs.size
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(gs[nx].mediaTrackGroup, 0)).build()
+        toast = "مسیر صوتی ${nx + 1} از ${gs.size}"
+    }
+    fun toggleSub() {
+        if (p.currentTracks.groups.none { it.type == C.TRACK_TYPE_TEXT }) { toast = "زیرنویسی پیدا نشد (فایل .srt هم‌نام فیلم کنارش بگذارید)"; return }
+        subOn = !subOn
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subOn).build()
+        toast = if (subOn) "زیرنویس روشن شد" else "زیرنویس خاموش شد"
+    }
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(root)
+            .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) touch++; false }
+            .onKeyEvent {
+                if (it.type != KeyEventType.KeyDown || showUi) false else when (it.key) {
+                    Key.DirectionCenter, Key.Enter, Key.MediaPlayPause -> { if (p.isPlaying) p.pause() else p.play(); showUi = true; true }
+                    Key.DirectionLeft, Key.MediaRewind -> { seekBy(-10000); true }
+                    Key.DirectionRight, Key.MediaFastForward -> { seekBy(10000); true }
+                    Key.DirectionUp, Key.DirectionDown, Key.Menu -> { showUi = true; true }
+                    else -> false
+                }
+            }.focusable()) {
+            AndroidView(factory = { c -> PlayerView(c).apply { useController = false; player = p; keepScreenOn = true; isFocusable = false; isFocusableInTouchMode = false } },
+                update = { v -> v.resizeMode = when (fit) { 0 -> AspectRatioFrameLayout.RESIZE_MODE_FIT; 1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM; else -> AspectRatioFrameLayout.RESIZE_MODE_FILL } },
+                modifier = Modifier.fillMaxSize())
+            if (buffering) Text("در حال بارگذاری…", fontSize = 18.sp, modifier = Modifier.align(Alignment.Center).background(Color(0x99000000), RoundedCornerShape(6.dp)).padding(horizontal = 18.dp, vertical = 10.dp))
+            if (toast.isNotEmpty()) Text(toast, fontSize = 26.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 90.dp).background(Color(0xB3000000), RoundedCornerShape(8.dp)).padding(horizontal = 24.dp, vertical = 12.dp))
+            AnimatedVisibility(showUi, Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+                Row(Modifier.fillMaxWidth().background(Color(0xCC000000)).padding(horizontal = 40.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text("${idx + 1} / ${list.size}", color = Dim, fontSize = 14.sp); Spacer(Modifier.width(18.dp)); Clock()
+                }
+            }
+            AnimatedVisibility(showUi, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+                Column(Modifier.fillMaxWidth().background(Color(0xCC000000)).padding(horizontal = 40.dp, vertical = 18.dp)) {
+                    SeekBar(pos, dur, 10000L) { t -> p.seekTo(t.coerceIn(0L, if (dur > 0) dur else t)); touch++ }
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Ctl("prev") { p.seekToPreviousMediaItem() }
+                        Ctl("rew") { seekBy(-10000) }
+                        Ctl(if (playing) "pause" else "play", true, true, playF) { if (p.isPlaying) p.pause() else p.play() }
+                        Ctl("ff") { seekBy(10000) }
+                        Ctl("next") { p.seekToNextMediaItem() }
+                        Spacer(Modifier.weight(1f))
+                        Chip("سرعت  " + (if (speed % 1f == 0f) speed.toInt().toString() else speed.toString()) + "×") {
+                            speed = when (speed) { 1f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 2f; 2f -> 0.5f; 0.5f -> 0.75f; else -> 1f }
+                            p.setPlaybackSpeed(speed); toast = "سرعت پخش ${speed}×"
+                        }
+                        Chip("تصویر: " + fitNames[fit]) { fit = (fit + 1) % 3; toast = "حالت تصویر: " + fitNames[fit] }
+                        Chip("صدا") { nextAudio() }
+                        Chip(if (subOn) "زیرنویس: روشن" else "زیرنویس: خاموش") { toggleSub() }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun AudioScreen(list: List<File>, start: Int) {
@@ -667,6 +802,10 @@ fun AudioScreen(list: List<File>, start: Int) {
     var rot by remember { mutableFloatStateOf(0f) }
     var shuf by remember { mutableStateOf(false) }
     var rep by remember { mutableStateOf(false) }
+    var showImg by remember { mutableStateOf(false) }
+    var speed by remember { mutableFloatStateOf(1f) }
+    var sleepMin by remember { mutableIntStateOf(0) }
+    var toast by remember { mutableStateOf("") }
     val p = remember { ExoPlayer.Builder(ctx).build().apply {
         setMediaItems(list.map { MediaItem.fromUri(Uri.fromFile(it)) }); seekTo(start, 0); prepare(); playWhenReady = true
         addListener(object : Player.Listener {
@@ -675,61 +814,77 @@ fun AudioScreen(list: List<File>, start: Int) {
         }) } }
     DisposableEffect(Unit) { onDispose { p.release() } }
     LaunchedEffect(playing) { while (playing) { rot = (rot + 0.5f) % 360f; delay(16) } }
-    LaunchedEffect(Unit) { while (true) { pos = p.currentPosition; dur = p.duration.coerceAtLeast(0); delay(400) } }
+    LaunchedEffect(Unit) { while (true) { pos = p.currentPosition; dur = p.duration.coerceAtLeast(0L); delay(400) } }
+    LaunchedEffect(sleepMin) { if (sleepMin > 0) { delay(sleepMin * 60000L); p.pause(); sleepMin = 0; toast = "تایمر خواب: پخش متوقف شد" } }
+    LaunchedEffect(toast) { if (toast.isNotEmpty()) { delay(2000); toast = "" } }
     val ls = rememberLazyListState()
     LaunchedEffect(idx) { ls.animateScrollToItem(idx.coerceIn(0, list.lastIndex)) }
     val f = list[idx.coerceIn(0, list.lastIndex)]
-    var showImg by remember { mutableStateOf(false) }
     var cover by remember(idx) { mutableStateOf<ImageBitmap?>(null) }
+    var meta by remember(idx) { mutableStateOf(Triple("", "", "")) }
     LaunchedEffect(idx) {
-        cover = withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             try {
-                val r = MediaMetadataRetriever(); r.setDataSource(f.absolutePath); val b = r.embeddedPicture; r.release()
-                if (b != null) BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() else null
-            } catch (e: Exception) { null }
+                val r = MediaMetadataRetriever(); r.setDataSource(f.absolutePath)
+                val t = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) ?: ""
+                val a = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: ""
+                val al = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: ""
+                val b = r.embeddedPicture; r.release()
+                meta = Triple(t, a, al)
+                cover = if (b != null) BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() else null
+            } catch (e: Exception) { meta = Triple("", "", ""); cover = null }
         }
     }
     Window("پخش‌کننده موسیقی") {
         Row(Modifier.weight(1f).fillMaxWidth()) {
-            Column(Modifier.weight(1f).fillMaxHeight().padding(36.dp), verticalArrangement = Arrangement.Center) {
+            Column(Modifier.weight(1f).fillMaxHeight().padding(32.dp), verticalArrangement = Arrangement.Center) {
                 Text("در حال پخش   •   ${idx + 1} از ${list.size}", color = Dim, fontSize = 15.sp)
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (showImg) { val cv = cover
-                        if (cv != null) Image(bitmap = cv, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(250.dp).clip(RoundedCornerShape(8.dp)))
-                        else Canvas(Modifier.size(250.dp).graphicsLayer { rotationZ = rot }) {
-                            val r = this.size.minDimension / 2
-                            drawCircle(Color(0xFF0E0E0E), r)
-                            for (i in 1..6) drawCircle(Color(0xFF2E2E2E), r * (0.36f + 0.09f * i), style = Stroke(2f))
-                            drawArc(Color(0x44FFFFFF), -35f, 45f, false, Offset(r * .08f, r * .08f), Size(r * 1.84f, r * 1.84f), style = Stroke(7f))
-                            drawCircle(Color(0xFF8C8C8C), r * .3f); drawCircle(Color(0xFFBDBDBD), r * .3f, style = Stroke(3f)); drawCircle(Bg, r * .05f)
-                        } }
+                        if (showImg) {
+                            val cv = cover
+                            if (cv != null) Image(bitmap = cv, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(240.dp).clip(RoundedCornerShape(8.dp)))
+                            else Canvas(Modifier.size(240.dp).graphicsLayer { rotationZ = rot }) {
+                                val r = this.size.minDimension / 2
+                                drawCircle(Color(0xFF0E0E0E), r)
+                                for (i in 1..6) drawCircle(Color(0xFF2E2E2E), r * (0.36f + 0.09f * i), style = Stroke(2f))
+                                drawArc(Color(0x44FFFFFF), -35f, 45f, false, Offset(r * .08f, r * .08f), Size(r * 1.84f, r * 1.84f), style = Stroke(7f))
+                                drawCircle(Color(0xFF8C8C8C), r * .3f); drawCircle(Color(0xFFBDBDBD), r * .3f, style = Stroke(3f)); drawCircle(Bg, r * .05f)
+                            }
+                        }
                         Eq(playing)
                     }
-                    Spacer(Modifier.width(36.dp))
+                    Spacer(Modifier.width(32.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(f.nameWithoutExtension, fontFamily = HeadFont, fontSize = 36.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Row(Modifier.padding(top = 6.dp, bottom = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(f.parentFile?.name ?: "", color = Dim, fontSize = 16.sp, maxLines = 1)
+                        Text(if (meta.first.isNotBlank()) meta.first else f.nameWithoutExtension, fontSize = 32.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Row(Modifier.padding(top = 6.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val sub = listOf(meta.second, meta.third).filter { it.isNotBlank() }.joinToString("  •  ")
+                            Text(if (sub.isNotEmpty()) sub else (f.parentFile?.name ?: ""), color = Dim, fontSize = 16.sp, maxLines = 1, modifier = Modifier.weight(1f, false))
                             Text("${f.extension.uppercase()}  •  ${fmtSize(f.length())}", color = Ic, fontSize = 12.sp, modifier = Modifier.border(1.dp, Line, RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
                         }
-                        Box(Modifier.fillMaxWidth().height(6.dp).background(Line)) { Box(Modifier.fillMaxWidth(if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f).fillMaxHeight().background(Color.White)) }
-                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(mmss(pos), color = Dim, fontSize = 13.sp); Text(mmss(dur), color = Dim, fontSize = 13.sp)
-                        }
-                        Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SeekBar(pos, dur, 10000L) { t -> p.seekTo(t.coerceIn(0L, if (dur > 0) dur else t)) }
+                        Text("باقی‌مانده  " + mmss(dur - pos), color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+                        Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Ctl("prev") { p.seekToPreviousMediaItem() }
-                            Ctl("rew") { p.seekTo((p.currentPosition - 10000).coerceAtLeast(0)) }
+                            Ctl("rew") { p.seekTo((p.currentPosition - 10000).coerceAtLeast(0L)) }
                             Ctl(if (playing) "pause" else "play", true) { Sfx.play("play"); if (p.isPlaying) p.pause() else p.play() }
                             Ctl("ff") { p.seekTo(p.currentPosition + 10000) }
                             Ctl("next") { p.seekToNextMediaItem() }
                         }
-                        Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Ctl("shuffle", false, shuf) { shuf = !shuf; p.shuffleModeEnabled = shuf }
                             Ctl("repeat", false, rep) { rep = !rep; p.repeatMode = if (rep) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF }
                             Ctl("image", false, showImg) { showImg = !showImg }
+                            Chip("سرعت  " + (if (speed % 1f == 0f) speed.toInt().toString() else speed.toString()) + "×") {
+                                speed = when (speed) { 1f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 0.75f; else -> 1f }; p.setPlaybackSpeed(speed)
+                            }
+                            Chip(if (sleepMin == 0) "تایمر خواب" else "خواب: ${sleepMin} دقیقه") {
+                                sleepMin = when (sleepMin) { 0 -> 15; 15 -> 30; 30 -> 60; else -> 0 }
+                                toast = if (sleepMin == 0) "تایمر خواب خاموش شد" else "پخش بعد از ${sleepMin} دقیقه متوقف می‌شود"
+                            }
                         }
+                        Text(if (toast.isNotEmpty()) toast else "بعدی:  " + (list.getOrNull(idx + 1)?.nameWithoutExtension ?: "—"), color = Dim, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(top = 12.dp))
                     }
                 }
             }
@@ -751,26 +906,75 @@ fun AudioScreen(list: List<File>, start: Int) {
     }
 }
 
+val EFFECTS = listOf("محو شدن", "لغزش", "زوم", "بدون جلوه")
+
 @Composable
 fun PhotoScreen(list: List<File>, start: Int) {
+    val ctx = LocalContext.current
     var i by remember { mutableIntStateOf(start) }
+    var dir by remember { mutableIntStateOf(1) }
     var auto by remember { mutableStateOf(false) }
+    var fx by remember { mutableIntStateOf(0) }
+    var secs by remember { mutableIntStateOf(5) }
+    var ken by remember { mutableStateOf(true) }
+    var music by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     val fr = remember { FocusRequester() }
-    LaunchedEffect(Unit) { fr.requestFocus() }
-    LaunchedEffect(auto, i) { if (auto) { delay(4000); i = (i + 1) % list.size } }
+    val mf = remember { FocusRequester() }
+    val bg = remember { ExoPlayer.Builder(ctx).build() }
+    DisposableEffect(Unit) { onDispose { bg.release() } }
+    fun go(d: Int) { dir = d; i = (i + d + list.size) % list.size }
+    BackHandler(menu) { menu = false }
+    LaunchedEffect(menu) { delay(100); try { if (menu) mf.requestFocus() else fr.requestFocus() } catch (_: Exception) {} }
+    LaunchedEffect(auto, i, secs) { if (auto) { delay(secs * 1000L); go(1) } }
+    LaunchedEffect(music, auto) {
+        if (music && auto) {
+            if (bg.mediaItemCount == 0) {
+                val songs = list[0].parentFile?.listFiles()?.filter { extKind(it.name) == Kind.AUDIO }?.sortedBy { it.name } ?: emptyList()
+                if (songs.isNotEmpty()) { bg.setMediaItems(songs.map { MediaItem.fromUri(Uri.fromFile(it)) }); bg.repeatMode = Player.REPEAT_MODE_ALL; bg.prepare() }
+            }
+            bg.volume = 0.7f; bg.play()
+        } else bg.pause()
+    }
     Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(fr).focusable().onKeyEvent {
-        if (it.type != KeyEventType.KeyDown) false else when (it.key) {
-            Key.DirectionLeft, Key.MediaNext -> { Sfx.play("move"); i = (i + 1) % list.size; true }
-            Key.DirectionRight, Key.MediaPrevious -> { Sfx.play("move"); i = (i - 1 + list.size) % list.size; true }
+        if (it.type != KeyEventType.KeyDown || menu) false else when (it.key) {
+            Key.DirectionLeft, Key.MediaNext -> { Sfx.play("move"); go(1); true }
+            Key.DirectionRight, Key.MediaPrevious -> { Sfx.play("move"); go(-1); true }
             Key.DirectionCenter, Key.Enter, Key.MediaPlayPause -> { Sfx.play("play"); auto = !auto; true }
+            Key.DirectionUp, Key.Menu -> { menu = true; true }
             else -> false
         }
     }) {
-        AsyncImage(model = list[i], imageLoader = loader, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC000000)).padding(horizontal = 28.dp, vertical = 14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        AnimatedContent(targetState = i, modifier = Modifier.fillMaxSize(), label = "photo", transitionSpec = {
+            val d = dir
+            when (fx) {
+                1 -> (slideInHorizontally(tween(500)) { w -> -d * w } + fadeIn(tween(500))) togetherWith (slideOutHorizontally(tween(500)) { w -> d * w } + fadeOut(tween(500)))
+                2 -> (fadeIn(tween(600)) + scaleIn(tween(600), initialScale = .8f)) togetherWith (fadeOut(tween(600)) + scaleOut(tween(600), targetScale = 1.2f))
+                3 -> EnterTransition.None togetherWith ExitTransition.None
+                else -> fadeIn(tween(700)) togetherWith fadeOut(tween(700))
+            }
+        }) { n ->
+            val z = remember { Animatable(1f) }
+            LaunchedEffect(n, ken, secs) { if (ken) { z.snapTo(1f); z.animateTo(1.12f, tween(secs * 1000 + 800, easing = LinearEasing)) } else z.snapTo(1f) }
+            AsyncImage(model = list[n], imageLoader = loader, contentDescription = null, contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = z.value; scaleY = z.value })
+        }
+        if (menu) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xE6000000)).padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("تنظیمات نمایش اسلاید", fontFamily = HeadFont, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Chip("جلوه: " + EFFECTS[fx], mf) { fx = (fx + 1) % EFFECTS.size }
+                Chip("زمان هر عکس: ${secs} ثانیه") { secs = when (secs) { 3 -> 5; 5 -> 8; 8 -> 12; else -> 3 } }
+                Chip(if (ken) "حرکت دوربین: روشن" else "حرکت دوربین: خاموش") { ken = !ken }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Chip(if (music) "موسیقی پس‌زمینه: روشن" else "موسیقی پس‌زمینه: خاموش") { music = !music }
+                Chip(if (auto) "کلیپ (اسلایدشو): روشن" else "کلیپ (اسلایدشو): خاموش") { auto = !auto }
+                Chip("بستن منو") { menu = false }
+            }
+            Text("موسیقی پس‌زمینه از آهنگ‌های همان پوشه پخش می‌شود و فقط وقتی کلیپ روشن است کار می‌کند", color = Dim, fontSize = 12.sp)
+        } else Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xCC000000)).padding(horizontal = 28.dp, vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(list[i].name, fontSize = 16.sp, maxLines = 1, modifier = Modifier.weight(1f))
-            Text("${if (auto) "اسلایدشو روشن" else "OK: اسلایدشو"}     ${i + 1} / ${list.size}", color = Dim, fontSize = 15.sp)
+            Text((if (auto) "کلیپ روشن  •  " else "") + "جلوه: " + EFFECTS[fx] + "     ${i + 1} / ${list.size}     ▲ منو", color = Dim, fontSize = 14.sp)
         }
     }
 }
-
